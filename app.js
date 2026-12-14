@@ -16,6 +16,7 @@
     DEFAULT_MODELS,
     fetchAvailableGeminiModels,
     recognizeAndSolve,
+    solveExpression,
   } = global.AirMath || {};
 
 const STORAGE_KEY = 'air_math_canvas_settings_v1';
@@ -138,6 +139,8 @@ class AirMathApp {
       stepsList: document.getElementById('stepsList'),
       copyLatexBtn: document.getElementById('copyLatexBtn'),
       copyAnswerBtn: document.getElementById('copyAnswerBtn'),
+      fixInput: document.getElementById('fixInput'),
+      fixBtn: document.getElementById('fixBtn'),
 
       // Settings modal
       openSettingsBtn: document.getElementById('openSettingsBtn'),
@@ -296,6 +299,19 @@ class AirMathApp {
     });
 
     // Result card actions
+    const applyFix = () => {
+      try {
+        this.lastResult = solveExpression(this.ui.fixInput.value);
+        this._renderResult(this.lastResult);
+      } catch (err) {
+        this._showToast(err.message);
+      }
+    };
+    this.ui.fixBtn.addEventListener('click', applyFix);
+    this.ui.fixInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') applyFix();
+    });
     this.ui.closeResultBtn.addEventListener('click', () => {
       this.ui.resultCard.classList.add('collapsed');
     });
@@ -906,6 +922,7 @@ class AirMathApp {
     this.ui.resultBody.hidden = false;
 
     this.ui.resultSourceBadge.textContent = result.sourceLabel || 'AI';
+    this.ui.fixInput.value = result.latex || '';
     this.ui.verifiedBadge.hidden = !result.verified;
 
     // Render recognized formula via KaTeX

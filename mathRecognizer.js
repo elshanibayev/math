@@ -475,18 +475,51 @@ function loadTesseract() {
 /**
  * Local fallback mode (no API key required): Tesseract.js OCR + math.js evaluator.
  */
+function prepareForOcr(base64Png) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      // Tesseract works best with ~80-120px tall text and wide white margins
+      const targetH = 110;
+      const scale = targetH / img.height;
+      const w = Math.max(80, Math.round(img.width * scale));
+      const pad = 40;
+      const c = document.createElement('canvas');
+      c.width = w + pad * 2;
+      c.height = targetH + pad * 2;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, pad, pad, w, targetH);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('Не удалось подготовить изображение.'));
+    img.src = base64Png;
+  });
+}
+
 async function recognizeLocally(base64Png, onProgress) {
   if (onProgress) onProgress('Загрузка локального OCR (Tesseract.js)…');
   const Tesseract = await loadTesseract();
+  const prepared = await prepareForOcr(base64Png);
 
   if (onProgress) onProgress('Локальное распознавание символов…');
-  const { data } = await Tesseract.recognize(base64Png, 'eng', {
-    tessedit_char_whitelist: '0123456789+-*/()^.=xX÷× ',
-  });
+  const worker = await Tesseract.createWorker('eng');
+  let data;
+  try {
+    await worker.setParameters({
+      tessedit_char_whitelist: '0123456789+-*/()^.=xX',
+      tessedit_pageseg_mode: '7',
+    });
+    ({ data } = await worker.recognize(prepared));
+  } finally {
+    await worker.terminate();
+  }
 
   let raw = (data.text || '').replace(/\s+/g, ' ').trim();
   if (!raw) {
-    throw new Error('Локальный OCR не смог прочитать формулу. Попробуйте написать крупнее или подключите Gemini/OpenAI API в настройках ⚙️.');
+    throw new Error('Локальный OCR не увидел символов. Локальный режим плохо читает рукописный текст — подключите Gemini/OpenAI API в ⚙️ или введите выражение вручную в поле «Исправить формулу» после распознавания.');
   }
 
   // Clean common OCR artifacts
@@ -508,6 +541,22 @@ async function recognizeLocally(base64Png, onProgress) {
     answer: mathCheck.verified ? mathCheck.value : 'Не удалось вычислить локально',
     verified: mathCheck.verified,
     sourceLabel: 'Локальный OCR',
+  };
+}
+
+/**
+ * Solve an expression typed/corrected manually (LaTeX or plain text).
+ */
+function solveExpression(text) {
+  const latex = String(text || '').trim();
+  if (!latex) throw new Error('Пустое выражение.');
+  const check = verifyWithMathJs(latex);
+  return {
+    latex,
+    steps: check.verified ? [`math.js: ${check.normalized} = ${check.value}`] : [],
+    answer: check.verified ? check.value : 'Не удалось вычислить (возможно, есть переменные)',
+    verified: check.verified,
+    sourceLabel: 'Ручной ввод',
   };
 }
 
@@ -554,4 +603,5 @@ async function recognizeAndSolve({ strokes, canvasWidth, canvasHeight, settings,
   global.AirMath.verifyWithMathJs = verifyWithMathJs;
   global.AirMath.fetchAvailableGeminiModels = fetchAvailableGeminiModels;
   global.AirMath.recognizeAndSolve = recognizeAndSolve;
+  global.AirMath.solveExpression = solveExpression;
 })(window);
