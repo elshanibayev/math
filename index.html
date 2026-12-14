@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Air Math Canvas — Рукописная математика в воздухе</title>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <!-- KaTeX -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+
+  <!-- math.js -->
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjs@13.2.0/lib/browser/math.min.js" crossorigin="anonymous"></script>
+
+  <!-- MediaPipe Hands & Camera Utils -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Hidden source video for MediaPipe -->
+  <video id="webcamVideo" class="sr-only" playsinline autoplay muted></video>
+
+  <!-- Fullscreen Dual Canvas Stage -->
+  <main class="stage" id="stage">
+    <!-- Bottom Layer: Mirrored camera feed or dark blackboard -->
+    <canvas id="videoCanvas" class="stage-canvas layer-video"></canvas>
+    <!-- Top Layer: Strokes, active curve & virtual pen cursor -->
+    <canvas id="drawCanvas" class="stage-canvas layer-draw"></canvas>
+
+    <!-- Camera / Loading Overlay -->
+    <div id="cameraOverlay" class="camera-overlay">
+      <div class="glass-card overlay-card">
+        <div class="overlay-icon" id="overlayIcon">📷</div>
+        <h2 id="overlayTitle">Запуск Air Math Canvas</h2>
+        <p id="overlayMessage">Разрешите доступ к веб-камере, чтобы рисовать формулы в воздухе указательным пальцем.</p>
+        <div class="overlay-actions">
+          <button id="startCameraBtn" class="btn btn-primary">Включить камеру</button>
+          <button id="useMouseModeBtn" class="btn btn-ghost">Рисовать мышью без камеры</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Top Floating Header -->
+  <header class="top-bar">
+    <div class="brand-group glass-pill">
+      <span class="brand-logo" aria-hidden="true">∑</span>
+      <span class="brand-name">Air Math Canvas</span>
+      <span class="fps-badge" id="fpsBadge">-- FPS</span>
+    </div>
+
+    <!-- Live Gesture State Indicator -->
+    <div class="gesture-pill glass-pill state-idle" id="gestureIndicator" role="status" aria-live="polite">
+      <span class="gesture-dot" id="gestureDot"></span>
+      <span class="gesture-label" id="gestureLabel">Ожидание руки</span>
+      <span class="hold-bar-wrap" id="holdBarWrap" hidden>
+        <span class="hold-bar-fill" id="holdBarFill"></span>
+      </span>
+    </div>
+
+    <div class="top-actions">
+      <button id="toggleGuideBtn" class="icon-btn glass-pill" title="Подсказка по жестам" aria-label="Подсказка по жестам">
+        <span>🖐️</span>
+      </button>
+      <button id="openSettingsBtn" class="icon-btn glass-pill" title="Настройки ИИ и пера" aria-label="Настройки">
+        <span>⚙️</span>
+        <span class="api-status-dot" id="apiStatusDot" title="Статус API"></span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Floating Result Card (Right Side) -->
+  <aside class="result-card glass-card collapsed" id="resultCard" aria-live="polite">
+    <div class="result-header">
+      <div class="result-title-wrap">
+        <span class="result-title">Решение</span>
+        <span class="provider-badge" id="resultSourceBadge">Локально</span>
+      </div>
+      <button id="closeResultBtn" class="mini-icon-btn" title="Свернуть" aria-label="Свернуть карточку">✕</button>
+    </div>
+
+    <!-- Loading Skeleton -->
+    <div id="resultLoading" class="result-loading" hidden>
+      <div class="spinner"></div>
+      <span id="loadingText">Распознаю формулу…</span>
+    </div>
+
+    <!-- Error State -->
+    <div id="resultError" class="result-error" hidden></div>
+
+    <!-- Content -->
+    <div id="resultBody" class="result-body" hidden>
+      <section class="result-section">
+        <div class="section-label">Распознанная формула</div>
+        <div id="katexFormula" class="katex-box"></div>
+      </section>
+
+      <section class="result-section answer-section">
+        <div class="section-label-row">
+          <span class="section-label">Итоговый ответ</span>
+          <span id="verifiedBadge" class="verified-badge" hidden>✓ Проверено math.js</span>
+        </div>
+        <div id="answerDisplay" class="answer-box"></div>
+      </section>
+
+      <section class="result-section" id="stepsSection" hidden>
+        <div class="section-label">Пошаговое решение</div>
+        <ol id="stepsList" class="steps-list"></ol>
+      </section>
+
+      <div class="result-actions">
+        <button id="copyLatexBtn" class="btn btn-secondary btn-sm">Скопировать LaTeX</button>
+        <button id="copyAnswerBtn" class="btn btn-secondary btn-sm">Скопировать ответ</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Gesture Cheat-Sheet Widget (Bottom Left) -->
+  <aside class="gesture-guide glass-card" id="gestureGuide">
+    <div class="guide-header">
+      <span>Управление жестами</span>
+      <button id="hideGuideBtn" class="mini-icon-btn" aria-label="Скрыть подсказку">–</button>
+    </div>
+    <ul class="guide-list">
+      <li><span class="g-icon">☝️</span><div><strong>Только указательный</strong><small>Рисование (перо опущено)</small></div></li>
+      <li><span class="g-icon">✌️</span><div><strong>Указательный + средний</strong><small>Пауза и прицел-курсор</small></div></li>
+      <li><span class="g-icon">🖐️</span><div><strong>Открытая ладонь (~1с)</strong><small id="palmActionHint">Очистить холст</small></div></li>
+    </ul>
+  </aside>
+
+  <!-- Bottom Floating Control Dock -->
+  <nav class="control-dock glass-card" aria-label="Панель управления холстом">
+    <button id="recognizeBtn" class="btn btn-primary recognize-btn" title="Распознать и решить формулу (Enter)">
+      <span class="btn-icon">✨</span>
+      <span class="btn-text">Распознать и решить</span>
+      <span class="auto-countdown" id="autoCountdown" hidden></span>
+    </button>
+
+    <div class="dock-divider"></div>
+
+    <button id="undoBtn" class="dock-btn" title="Отменить последний штрих (Ctrl+Z)">
+      <span class="dock-icon">↩️</span>
+      <span class="dock-label">Отменить</span>
+    </button>
+
+    <button id="clearBtn" class="dock-btn" title="Очистить холст (Delete)">
+      <span class="dock-icon">🗑️</span>
+      <span class="dock-label">Очистить</span>
+    </button>
+
+    <div class="dock-divider"></div>
+
+    <button id="boardModeBtn" class="dock-btn" title="Переключить видео / тёмную доску">
+      <span class="dock-icon" id="boardModeIcon">🎥</span>
+      <span class="dock-label" id="boardModeLabel">Видео</span>
+    </button>
+
+    <div class="opacity-control" title="Прозрачность видео с камеры">
+      <label for="videoOpacitySlider" class="sr-only">Прозрачность камеры</label>
+      <input type="range" id="videoOpacitySlider" min="0" max="100" value="65" />
+      <span id="videoOpacityValue">65%</span>
+    </div>
+
+    <label class="auto-toggle" title="Автоматически запускать распознавание через 2 сек после штриха">
+      <input type="checkbox" id="autoRecognizeToggle" />
+      <span class="toggle-track"></span>
+      <span class="toggle-text">Авто 2с</span>
+    </label>
+  </nav>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop" hidden>
+    <div class="glass-card modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Настройки Air Math Canvas</h2>
+        <button id="closeSettingsBtn" class="mini-icon-btn" aria-label="Закрыть настройки">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="providerSelect">Движок распознавания</label>
+          <select id="providerSelect">
+            <option value="gemini">Google Gemini API (рекомендуется)</option>
+            <option value="openai">OpenAI Vision API</option>
+            <option value="local">Локальный режим (Tesseract.js + math.js, без ключа)</option>
+          </select>
+        </div>
+
+        <div id="apiKeySection">
+          <div class="form-group">
+            <label for="apiKeyInput">API-ключ</label>
+            <div class="input-with-btn">
+              <input type="password" id="apiKeyInput" placeholder="Вставьте ваш API-ключ…" autocomplete="off" />
+              <button type="button" id="toggleKeyVisibilityBtn" class="btn btn-ghost btn-sm">Показать</button>
+            </div>
+            <p class="field-hint">
+              Ключ сохраняется <strong>только в localStorage вашего браузера</strong> и не отправляется на сторонние серверы.
+              Для Gemini получить ключ можно в <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+            </p>
+          </div>
+
+          <div class="form-group">
+            <label for="modelInput">Модель</label>
+            <div class="input-with-btn">
+              <input type="text" id="modelInput" list="modelSuggestions" placeholder="например, gemini-2.5-flash" />
+              <button type="button" id="fetchModelsBtn" class="btn btn-ghost btn-sm" title="Загрузить список доступных моделей для вашего ключа">Обновить</button>
+            </div>
+            <datalist id="modelSuggestions"></datalist>
+            <p class="field-hint" id="modelHint">Можно выбрать из списка или вписать актуальный ID модели вручную.</p>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="palmActionSelect">Жест «Открытая ладонь» (🖐️)</label>
+            <select id="palmActionSelect">
+              <option value="clear">Очистить весь холст</option>
+              <option value="undo">Отменить последний штрих (Undo)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="penColorInput">Цвет чернил</label>
+            <div class="color-picker-row">
+              <input type="color" id="penColorInput" value="#38bdf8" />
+              <select id="penWidthSelect" aria-label="Толщина пера">
+                <option value="4">Тонкое</option>
+                <option value="6" selected>Среднее</option>
+                <option value="9">Толстое</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group checkbox-row">
+          <label>
+            <input type="checkbox" id="showSkeletonToggle" />
+            <span>Показывать скелет кисти MediaPipe (для отладки жестов)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="resetSettingsBtn" class="btn btn-ghost btn-sm">Сбросить</button>
+        <button id="saveSettingsBtn" class="btn btn-primary">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script defer src="handTracker.js"></script>
+  <script defer src="mathRecognizer.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>
